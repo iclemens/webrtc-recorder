@@ -1,0 +1,4 @@
+BasedOnStyle: WebKit
+SortIncludes: true
+BreakBeforeBraces: Linux
+AccessModifierOffset: -2

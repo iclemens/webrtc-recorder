@@ -1,0 +1,11 @@
+{
+    "name": "rtcrecorder",
+    "version": "0.0.11",
+    "scripts": {
+        "ecr-login": "aws ecr get-login-password --region eu-central-1 | docker login --username AWS --password-stdin 123456789012.dkr.ecr.eu-central-1.amazonaws.com",
+        "build-env": "docker build -f Dockerfile.build . -t registry.example.com/webrtc-build",
+        "build": "docker build -t webrtc .",
+        "push": "docker tag webrtc:latest 123456789012.dkr.ecr.eu-central-1.amazonaws.com/webrtc:$npm_package_version && docker push 123456789012.dkr.ecr.eu-central-1.amazonaws.com/webrtc:$npm_package_version",
+        "postversion": "git push && git push --tags"
+    }
+}

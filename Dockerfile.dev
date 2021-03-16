@@ -1,0 +1,23 @@
+
+######################
+# RTC Recorder Build #
+######################
+
+FROM registry.example.com/webrtc-build as recorder-rebuild
+
+RUN mkdir -p /app/bin /app/lib 
+RUN mkdir -p /app/logs/production
+RUN mkdir -p /app/logs/development
+RUN mkdir -p /app/data/production
+RUN mkdir -p /app/data/development
+
+COPY rtcrecorder $WEBRTC_DIRECTORY/src/rtcrecorder
+
+COPY BUILD.gn.new $WEBRTC_DIRECTORY/src/BUILD.gn
+ENV FFMPEG_DIRECTORY "/build/ffmpeg"
+ENV CMS_DIRECTORY "/build/activemq-cpp"
+ENV LD_LIBRARY_PATH /build/activemq-cpp/build/lib
+
+WORKDIR "$WEBRTC_DIRECTORY/src" 
+RUN gn gen out/Default --args="$GN_ARGS" && ninja -C out/Default
+RUN cp /build/webrtc/src/out/Default/rtcrecorder /app/bin/rtcrecorder

@@ -1,0 +1,283 @@
+#####################
+# Build environment #
+#####################
+
+FROM debian:buster AS base
+
+RUN apt-get update && apt-get install -y git curl pkg-config
+RUN apt-get install -y autoconf automake build-essential libtool cmake mercurial git pkg-config texinfo wget
+RUN apt-get install -y wget libc++-dev libc++abi-dev libc-bin libc6-dev libstdc++6 libpthread-stubs0-dev autoconf automake build-essential libtool cmake mercurial git pkg-config texinfo
+RUN apt-get install -y libbz2-dev gdb
+
+RUN apt-get update && apt-get install -y python2.7
+
+ENV DEPOT_DIRECTORY "/build/depot_tools"
+ENV WEBRTC_DIRECTORY "/build/webrtc"
+ENV PATH $PATH:$DEPOT_DIRECTORY
+
+RUN git clone https://chromium.googlesource.com/chromium/tools/depot_tools.git "/build/depot_tools"
+RUN mkdir "/build/webrtc" && cd "/build/webrtc" && fetch --nohooks webrtc
+
+RUN update-alternatives --install /usr/bin/python python /usr/bin/python2.7 1
+
+RUN cd "/build/webrtc" && gclient sync
+
+##########
+# WEBRTC #
+##########
+
+FROM base AS webrtc
+
+#ENV REVISION 0a5fdbb455b7c93c3585dcbf86bddf682522cade
+#RUN cd "$WEBRTC_DIRECTORY/src" && git stash && git checkout $REVISION
+
+# Packages required when sysroot is not used
+#RUN apt-get install -y libglib2.0-dev libpulse-dev libx11-dev libasound2-dev libxext-dev libxcomposite-dev libxdamage-dev libxrender-dev
+
+ENV GN_ARGS="is_debug=false use_rtti=true rtc_build_examples=false rtc_include_tests=false use_custom_libcxx=true libcxx_abi_unstable=false"
+
+RUN cd "$WEBRTC_DIRECTORY/src" && gn gen out/Default --args="$GN_ARGS" && ninja -v -C out/Default
+
+##########
+# FFMPEG #
+##########
+
+FROM base AS ffmpeg-shared
+ENV SYSROOT "$WEBRTC_DIRECTORY/src/build/linux/debian_sid_amd64-sysroot/"
+
+RUN mkdir -p "/build/ffmpeg/sources" "/build/ffmpeg/build"
+
+## YASM ##
+FROM ffmpeg-shared AS yasm
+ARG SRCDIR
+ARG BUILDDIR
+WORKDIR "/build/ffmpeg/sources"
+RUN wget http://www.tortall.net/projects/yasm/releases/yasm-1.3.0.tar.gz
+RUN tar xzvf yasm-1.3.0.tar.gz
+WORKDIR "/build/ffmpeg/sources/yasm-1.3.0"
+RUN ./configure --prefix="/build/ffmpeg/build"
+RUN make
+RUN make install
+
+## NASM ##
+FROM ffmpeg-shared AS nasm
+WORKDIR "/build/ffmpeg/sources"
+RUN wget http://www.nasm.us/pub/nasm/releasebuilds/2.15.05/nasm-2.15.05.tar.bz2
+RUN tar -xvjf nasm-2.15.05.tar.bz2
+WORKDIR "/build/ffmpeg/sources/nasm-2.15.05"
+RUN ./autogen.sh 
+RUN PATH="/build/ffmpeg/build/bin:$PATH" ./configure --prefix="/build/ffmpeg/build" --bindir="/build/ffmpeg/build/bin"
+RUN make
+RUN make install
+
+## LIBLZMA ##
+FROM ffmpeg-shared AS xz
+WORKDIR "/build/ffmpeg/sources"
+RUN wget http://tukaani.org/xz/xz-5.2.5.tar.bz2
+RUN tar -jxvf xz-5.2.5.tar.bz2
+WORKDIR "/build/ffmpeg/sources/xz-5.2.5"
+RUN ./configure --prefix="/build/ffmpeg/build" --with-pic
+RUN make
+RUN make install
+
+## AOM ##
+FROM nasm AS aom
+WORKDIR "/build/ffmpeg/sources"
+# https://aomedia.googlesource.com/aom/+archive/v2.0.1.tar.gz
+RUN git -C aom pull 2> /dev/null || git clone --depth 1 https://aomedia.googlesource.com/aom
+RUN mkdir -p aom_build
+WORKDIR "/build/ffmpeg/sources/aom_build"
+RUN PATH="/build/ffmpeg/build/bin:$PATH" cmake -G "Unix Makefiles" -DCMAKE_INSTALL_PREFIX="/build/ffmpeg/build" -DCMAKE_SYSROOT="$SYSROOT" -DENABLE_SHARED=off -DENABLE_NASM=on ../aom
+RUN make
+RUN make install
+
+## X265 ##
+FROM nasm AS x265
+WORKDIR "/build/ffmpeg/sources"
+# https://github.com/videolan/x265/archive/3.4.tar.gz
+RUN git clone https://github.com/videolan/x265.git
+#RUN hg clone https://bitbucket.org/multicoreware/x265
+WORKDIR cd "/build/ffmpeg/sources/x265/build/linux"
+RUN PATH="/build/ffmpeg/build/bin:$PATH" cmake -G "Unix Makefiles" -DCMAKE_INSTALL_PREFIX="/build/ffmpeg/build" -DCMAKE_SYSROOT="$SYSROOT" -DENABLE_SHARED:bool=off "/build/ffmpeg/sources/x265/source"
+RUN make
+RUN make install
+
+## LIBVPX ##
+FROM yasm AS libvpx
+WORKDIR "/build/ffmpeg/sources/libvpx-1.9.0"
+RUN wget https://chromium.googlesource.com/webm/libvpx/+archive/v1.9.0.tar.gz
+#RUN wget https://github.com/webmproject/libvpx/archive/v1.8.1.tar.gz
+#RUN wget http://storage.googleapis.com/downloads.webmproject.org/releases/webm/libvpx-1.8.1.tar.bz2
+RUN tar zxvf v1.9.0.tar.gz
+#WORKDIR "/build/ffmpeg/sources/libvpx-1.8.2"
+RUN PATH="/build/ffmpeg/build/bin:$PATH" ./configure --prefix="/build/ffmpeg/build" --enable-pic --disable-examples --disable-unit-tests --libc=$SYSROOT --as=yasm --enable-vp9-highbitdepth
+RUN PATH="/build/ffmpeg/build/bin:$PATH" make
+RUN make install
+
+## FDK-AAC ##
+FROM ffmpeg-shared AS fdk-aac
+WORKDIR "/build/ffmpeg/sources"
+RUN git -C fdk-aac pull 2> /dev/null || git clone --depth 1 https://github.com/mstorsjo/fdk-aac
+WORKDIR "/build/ffmpeg/sources/fdk-aac"
+RUN autoreconf -fiv
+RUN PATH="/build/ffmpeg/build/bin:$PATH" ./configure --prefix="/build/ffmpeg/build" --with-sysroot=$SYSROOT --disable-shared
+RUN make
+RUN make install
+
+## LAME ##
+FROM nasm AS lame
+WORKDIR "/build/ffmpeg/sources"
+RUN wget -O lame-3.100.tar.gz https://downloads.sourceforge.net/project/lame/lame/3.100/lame-3.100.tar.gz
+RUN tar xzvf lame-3.100.tar.gz 
+WORKDIR "/build/ffmpeg/sources/lame-3.100"
+RUN PATH="/build/ffmpeg/build/bin:$PATH" ./configure --prefix="/build/ffmpeg/build" --disable-shared --enable-nasm --with-sysroot="$SYSROOT"
+RUN make
+RUN make install
+
+## OPUS ##
+FROM ffmpeg-shared AS opus
+WORKDIR "/build/ffmpeg/sources"
+RUN git -C opus pull 2> /dev/null || git clone --depth 1 https://github.com/xiph/opus.git
+WORKDIR "/build/ffmpeg/sources/opus"
+RUN ./autogen.sh
+RUN ./configure --prefix="/build/ffmpeg/build" --disable-shared --with-sysroot="$SYSROOT"
+RUN make
+RUN make install
+
+## LIBOGG ##
+FROM ffmpeg-shared AS libogg
+WORKDIR "/build/ffmpeg/sources"
+RUN wget http://downloads.xiph.org/releases/ogg/libogg-1.3.4.tar.gz
+RUN tar -zxvf libogg-1.3.4.tar.gz
+WORKDIR "/build/ffmpeg/sources/libogg-1.3.4"
+RUN PATH="/build/ffmpeg/build/bin:$PATH" ./configure --prefix="/build/ffmpeg/build" --with-sysroot="$SYSROOT"
+RUN make
+RUN make install
+
+## LIBVORBIS ##
+FROM libogg AS libvorbis
+WORKDIR "/build/ffmpeg/sources"
+RUN wget http://downloads.xiph.org/releases/vorbis/libvorbis-1.3.7.tar.gz
+RUN tar -zxvf libvorbis-1.3.7.tar.gz
+WORKDIR "/build/ffmpeg/sources/libvorbis-1.3.7"
+RUN LD_LIBRARY_PATH="/build/ffmpeg/build/lib" PATH="/build/ffmpeg/build/bin:$PATH" ./configure --prefix="/build/ffmpeg/build" --with-sysroot="$SYSROOT"
+RUN make
+RUN make install
+
+## X264 ##
+FROM nasm AS x264
+WORKDIR "/build/ffmpeg/sources"
+RUN git -C x264 pull 2> /dev/null || git clone --depth 1 https://code.videolan.org/videolan/x264.git
+WORKDIR "/build/ffmpeg/sources/x264"
+RUN PKG_CONFIG_PATH="/build/ffmpeg/build/lib/pkgconfig:$PKG_CONFIG_PATH" PATH="/build/ffmpeg/build/bin:$PATH" CFLAGS="-fno-builtin" CXXFLAGS="-fno-builtin" ./configure --prefix="/build/ffmpeg/build" --enable-pic --enable-static --disable-opencl --sysroot="$SYSROOT"
+RUN PATH="/build/ffmpeg/build/bin:$PATH" make
+RUN make install
+
+## FFMPEG ##
+FROM nasm AS ffmpeg
+WORKDIR "/build/ffmpeg/sources"
+RUN wget http://ffmpeg.org/releases/ffmpeg-snapshot.tar.bz2
+RUN tar xjvf ffmpeg-snapshot.tar.bz2
+WORKDIR "/build/ffmpeg/sources/ffmpeg"
+COPY --from=xz "/build/ffmpeg/build/" "/build/ffmpeg/build/"
+COPY --from=x264 "/build/ffmpeg/build/" "/build/ffmpeg/build/"
+COPY --from=aom "/build/ffmpeg/build/" "/build/ffmpeg/build/"
+COPY --from=x265 "/build/ffmpeg/build/" "/build/ffmpeg/build/"
+COPY --from=libvpx "/build/ffmpeg/build/" "/build/ffmpeg/build/"
+COPY --from=fdk-aac "/build/ffmpeg/build/" "/build/ffmpeg/build/"
+COPY --from=lame "/build/ffmpeg/build/" "/build/ffmpeg/build/"
+COPY --from=opus "/build/ffmpeg/build/" "/build/ffmpeg/build/"
+COPY --from=libvorbis "/build/ffmpeg/build/" "/build/ffmpeg/build/"
+ENV CC="$WEBRTC_DIRECTORY/src/third_party/llvm-build/Release+Asserts/bin/clang" \
+    CXX="$WEBRTC_DIRECTORY/src/third_party/llvm-build/Release+Asserts/bin/clang++"
+
+RUN PATH="/build/ffmpeg/build/bin:$PATH" PKG_CONFIG_PATH="/build/ffmpeg/build/lib/pkgconfig:$PKG_CONFIG_PATH" ./configure \
+    --prefix="/build/ffmpeg/build" \
+    --extra-cflags="-I/build/ffmpeg/build/include -I$SYSROOT/usr/include" \
+    --extra-ldflags="-L/build/ffmpeg/build/lib -L$SYSROOT/usr/lib/x86_64-linux-gnu -L$SYSROOT/lib/x86_64-linux-gnu" \
+    --pkg-config-flags="--static" \
+    --sysroot="$SYSROOT" \
+    --enable-gpl \
+    --enable-libvpx \
+    --enable-libx264 \
+    --enable-libx265 \
+    --enable-nonfree \
+    --enable-libopus \
+    --enable-libmp3lame \
+    --enable-libfdk-aac \
+    --disable-vdpau \
+    --disable-vaapi \
+    --enable-libvorbis \
+    --disable-libtheora \
+    --extra-libs=-lpthread \
+    --enable-pic
+RUN PATH="/build/ffmpeg/build/bin:$PATH" make -j2
+RUN make install
+
+#########
+## CMS ##
+#########
+
+FROM base AS cms
+
+ENV CMS_DIRECTORY="/build/activemq-cpp" \
+    CMS_SOURCE_FILE="activemq-cpp-library-3.9.5-src.tar.bz2" \
+    APR_SOURCE_FILE="apr-1.6.5.tar.bz2" \
+    SERVER="http://apache.mirror.digionline.de"
+
+ENV APR_URL="$SERVER/apr/$APR_SOURCE_FILE" \
+    CMS_URL="$SERVER/activemq/activemq-cpp/3.9.5/$CMS_SOURCE_FILE"
+
+RUN mkdir -p "$CMS_DIRECTORY" "$CMS_DIRECTORY/apr" "$CMS_DIRECTORY/cms"
+WORKDIR "$CMS_DIRECTORY"
+RUN wget "$APR_URL" -O "$CMS_DIRECTORY/$APR_SOURCE_FILE"
+RUN wget "$CMS_URL" -O "$CMS_DIRECTORY/$CMS_SOURCE_FILE"
+RUN tar -jxvf "$CMS_DIRECTORY/$APR_SOURCE_FILE" -C "$CMS_DIRECTORY/apr" --strip-components=1 || exit 1
+RUN tar -jxvf "$CMS_DIRECTORY/$CMS_SOURCE_FILE" -C "$CMS_DIRECTORY/cms" --strip-components=1 || exit 1
+
+ENV CC="$WEBRTC_DIRECTORY/src/third_party/llvm-build/Release+Asserts/bin/clang" \
+    CXX="$WEBRTC_DIRECTORY/src/third_party/llvm-build/Release+Asserts/bin/clang++" \
+    CXXBASE="$WEBRTC_DIRECTORY/src/buildtools/third_party/libc++/trunk/include" \
+    SYSROOT="$WEBRTC_DIRECTORY/src/build/linux/debian_sid_amd64-sysroot/"
+
+ENV CFLAGS="--sysroot=$SYSROOT -fno-strict-aliasing --param=ssp-buffer-size=4 -fstack-protector -funwind-tables -fPIC -frtti -I$CXXBASE -I$CXXBASE/support/xlocale -D_LIBCPP_DISABLE_VISIBILITY_ANNOTATIONS -D_LIBCXXABI_DISABLE_VISIBILITY_ANNOTATIONS -D_LIBCPP_ENABLE_NODISCARD "
+ENV CXXFLAGS="$CFLAGS -stdlib=libc++ -std=c++11 -nostdinc++ -isystem$CXXBASE -isystem$WEBRTC_DIRECTORY/src/buildtools/third_party/libc++abi/trunk/include"
+ENV LD_LIBRARY_PATH="$CMS_DIRECTORY/build/lib" \
+    PATH="$CMS_DIRECTORY/build/bin:$PATH"
+
+RUN mkdir -p "$CMS_DIRECTORY/build"
+
+WORKDIR "$CMS_DIRECTORY/apr"
+RUN ./configure --prefix="$CMS_DIRECTORY/build" 
+
+RUN make
+RUN make install
+
+#RUN apt-get install -y libpthread-stubs0-dev libc6-dev
+RUN cp /usr/lib/x86_64-linux-gnu/libc++* "$WEBRTC_DIRECTORY/src/build/linux/debian_sid_amd64-sysroot/usr/lib/x86_64-linux-gnu/"
+
+WORKDIR "$CMS_DIRECTORY/cms"
+RUN ./configure --prefix="$CMS_DIRECTORY/build" --disable-ssl 
+
+RUN make -j4
+RUN make install
+
+######################
+# RTC Recorder Build #
+######################
+
+FROM webrtc as recorder-build
+
+COPY --from=ffmpeg "/build/ffmpeg/build/lib" "/build/ffmpeg/build/lib"
+COPY --from=ffmpeg "/build/ffmpeg/build/include" "/build/ffmpeg/build/include"
+COPY --from=cms "/build/activemq-cpp/build/lib" "/build/activemq-cpp/build/lib"
+COPY --from=cms "/build/activemq-cpp/build/include" "/build/activemq-cpp/build/include"
+
+COPY rtcrecorder $WEBRTC_DIRECTORY/src/rtcrecorder
+
+COPY BUILD.gn.new $WEBRTC_DIRECTORY/src/BUILD.gn
+ENV FFMPEG_DIRECTORY "/build/ffmpeg"
+ENV CMS_DIRECTORY "/build/activemq-cpp"
+
+WORKDIR "$WEBRTC_DIRECTORY/src" 
+RUN gn gen out/Default --args="$GN_ARGS" && ninja -C out/Default

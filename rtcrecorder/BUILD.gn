@@ -1,0 +1,126 @@
+import("../webrtc.gni")
+
+group("rtcrecorder_group") {
+  deps = []
+
+  deps += [
+    ":rtcrecorder",
+  ]
+}
+
+rtc_executable("rtcrecorder") {
+  #WEBRTC_DIRECTORY = getenv("WEBRTC_DIRECTORY")
+  FFMPEG_DIRECTORY = getenv("FFMPEG_DIRECTORY")
+  CMS_DIRECTORY = getenv("CMS_DIRECTORY")
+
+  sources = [
+    "util.cc",
+    "main.cc",
+    "application.cc",
+    "jwt.cc",
+    "connection_manager.cc",
+    "connection_observers.cc",
+    "connection.cc",
+    "ping.cc",
+    "time.cc",
+    "recording/frame_buffer.cc",
+    "recording/ffmpeg.cc",
+    "recording/ffmpeg_scaler.cc",
+    "recording/ffmpeg_recorder.cc",
+    "recording/ffmpeg_video_stream.cc",
+    "webrtc/webrtc_recorder.cc",
+    "mq_request_handler.cc",
+    "mq_response_handler.cc",
+    "mq_exception_handler.cc"
+  ]
+
+  #suppressed_configs += [ rtc_common_config ]
+  if (is_clang) {
+    # Suppress warnings from the Chromium Clang plugin.
+    # See http://code.google.com/p/webrtc/issues/detail?id=163 for details.
+    # "//build/config/clang:find_bad_constructs",
+    suppressed_configs += [
+        "//build/config/clang:extra_warnings",
+        "//build/config/compiler:chromium_code" ]
+    configs += [ "//build/config/compiler:rtti" ]
+  }
+
+deps = [
+    "../rtc_base:checks",
+    "../rtc_base:stringutils",
+    "../rtc_base:rtc_base",
+    "../rtc_base:rtc_base_approved",
+    "../rtc_base:rtc_json",
+    "../rtc_base/third_party/sigslot",
+    "../api:libjingle_peerconnection_api",
+    "../api:audio_options_api",
+    "../api/audio_codecs:builtin_audio_decoder_factory",
+    "../api/audio_codecs:builtin_audio_encoder_factory",
+    "../api/audio_codecs:audio_codecs_api",
+    "../api/video:video_frame",
+    "../api/video:video_rtp_headers",
+    "../api/video_codecs:builtin_video_decoder_factory",
+    "../api/video_codecs:builtin_video_encoder_factory",
+    "../api/video_codecs:video_codecs_api",
+    "../api:create_peerconnection_factory",
+    "../api:scoped_refptr",
+    "../api/audio:audio_mixer_api",
+    "../media:rtc_media",
+    "../media:rtc_media_base",
+    "../media:rtc_audio_video",
+    "../modules/audio_device:audio_device",
+    "../modules/audio_processing:audio_processing",
+    "../modules/video_capture:video_capture_module",
+    "../p2p:rtc_p2p",
+    "../pc:libjingle_peerconnection",
+    "../system_wrappers:field_trial",
+    "//third_party/libyuv",
+    "//third_party/jsoncpp",
+    "//third_party/boringssl"
+  ]
+
+  libs = [
+    "$FFMPEG_DIRECTORY/build/lib/libavformat.a",
+
+    "$FFMPEG_DIRECTORY/build/lib/libavdevice.a",
+    "$FFMPEG_DIRECTORY/build/lib/libavcodec.a",
+    "$FFMPEG_DIRECTORY/build/lib/libavfilter.a",
+    "$FFMPEG_DIRECTORY/build/lib/libswresample.a",
+    "$FFMPEG_DIRECTORY/build/lib/libswscale.a",
+
+    "$FFMPEG_DIRECTORY/build/lib/libavutil.a",
+    "$FFMPEG_DIRECTORY/build/lib/libvpx.a",
+    "$FFMPEG_DIRECTORY/build/lib/libx264.a",
+    "$FFMPEG_DIRECTORY/build/lib/libx265.a",
+
+    "$FFMPEG_DIRECTORY/build/lib/liblzma.a",
+    "$FFMPEG_DIRECTORY/build/lib/libfdk-aac.a",
+    "$FFMPEG_DIRECTORY/build/lib/libmp3lame.a",
+
+    "$FFMPEG_DIRECTORY/build/lib/libvorbisenc.a",
+    "$FFMPEG_DIRECTORY/build/lib/libvorbis.a",
+    "$FFMPEG_DIRECTORY/build/lib/libogg.a",
+
+    #"$CMS_DIRECTORY/build/lib/libstomp.a",
+    #"$CMS_DIRECTORY/build/lib/libactivemq-cpp.a",
+    #"$CMS_DIRECTORY/build/lib/libapr-1.a",
+
+    "activemq-cpp",
+
+    "/usr/lib/x86_64-linux-gnu/libbz2.a",
+    "z"
+  ]
+
+  configs += [ "//build/config/compiler:exceptions" ]
+  configs += [ "//build/config/compiler:no_chromium_code" ]
+
+  lib_dirs = [     "$CMS_DIRECTORY/build/lib",
+]
+
+  include_dirs = [
+    "$CMS_DIRECTORY/build/include",
+    "$CMS_DIRECTORY/build/include/activemq-cpp-3.9.5",
+    "$FFMPEG_DIRECTORY/build/include/",
+  ]
+}
+
